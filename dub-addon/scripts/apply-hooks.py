@@ -304,9 +304,14 @@ def hook_initialization():
         a, z, mm = find_one(s, tap, "sink = AudioSyncTaps.wrapAudioSink(baseAudioSink)")
         s = s[:a] + mm.group(1) + "DubStretchAudioSink(" + mm.group(2) + ")" + s[z:]
     else:
-        # AudioSyncTaps olmayan sürümler: ses çıkışı doğrudan builder.build() sonucu.
-        a, z, mm = find_one(s, r"val baseAudioSink = builder\.build\(\)", "baseAudioSink")
-        s = s[:a] + "val baseAudioSink = DubStretchAudioSink(builder.build())" + s[z:]
+        # AudioSyncTaps olmayan sürümler (Arc): baseAudioSink DefaultAudioSink KALMALI
+        # (PlaybackSpeedAwareAudioSink(platformSink: DefaultAudioSink?) onu bekliyor). Sarmalama,
+        # IecPassthroughAudioSink'in `sink = baseAudioSink` girdisine yapılır (tipi AudioSink; içeride cast yok).
+        # Dışına (PlaybackSpeedAwareAudioSink'e) sarmak `sink as? IecPassthroughAudioSink` cast'ini bozardı.
+        a, z, mm = find_one(
+            s, r"(val iecAudioSink = IecPassthroughAudioSink\(\s*\n[ \t]*sink = )baseAudioSink(,)",
+            "IecPassthroughAudioSink(sink = baseAudioSink, ...)")
+        s = s[:a] + mm.group(1) + "DubStretchAudioSink(baseAudioSink)" + mm.group(2) + s[z:]
     write(rel, s)
 
 
