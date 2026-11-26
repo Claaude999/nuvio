@@ -154,62 +154,71 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         if: steps.check.outputs.skip == 'false'
 
-      - name: İmza ve local.properties
+      # Anahtarlar Nuvio-One-Dub ile aynı mantıkla: secret yoksa resmi Nuvio sunucusu kullanılır
+      # (anon anahtar her APK'da gömülü, herkese açık bir anahtardır; gizli değildir).
+      # Eski isimler (SUPABASE_URL / SUPABASE_ANON_KEY) de hâlâ kabul edilir.
+      - name: Uygulama anahtarları (local.properties)
         if: steps.check.outputs.skip == 'false'
         working-directory: nuvio
         env:
-          LOCAL_PROPERTIES_BASE64: ${{ secrets.LOCAL_PROPERTIES_BASE64 }}
-          LOCAL_DEV_PROPERTIES_BASE64: ${{ secrets.LOCAL_DEV_PROPERTIES_BASE64 }}
+          NUVIO_BACKEND_URL: ${{ secrets.NUVIO_BACKEND_URL || secrets.SUPABASE_URL }}
+          NUVIO_BACKEND_KEY: ${{ secrets.NUVIO_BACKEND_KEY || secrets.SUPABASE_ANON_KEY }}
+          AVATAR_PUBLIC_BASE_URL: ${{ secrets.AVATAR_PUBLIC_BASE_URL }}
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
+          TRAKT_CLIENT_SECRET: ${{ secrets.TRAKT_CLIENT_SECRET }}
+          SIMKL_CLIENT_ID: ${{ secrets.SIMKL_CLIENT_ID }}
+          MDBLIST_CLIENT_ID: ${{ secrets.MDBLIST_CLIENT_ID }}
+        run: |
+          : > local.properties
+          NUVIO_BACKEND_URL="${NUVIO_BACKEND_URL:-https://api.nuvio.tv}"
+          NUVIO_BACKEND_KEY="${NUVIO_BACKEND_KEY:-eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiYW5vbiIsImlzcyI6InN1cGFiYXNlIiwiaWF0IjoxNzgxNTIxMzQ2LCJleHAiOjE5MzkyMDEzNDZ9.tmQaj682pwzehpqlgCDMnySOqiUvpgRbrE43T4VJpDI}"
+          add() { if [ -n "$2" ]; then echo "$1=$2" >> local.properties; fi; }
+          BACKEND="${NUVIO_BACKEND_URL%/}"
+          add NUVIO_SUPABASE_URL "$BACKEND"
+          add NUVIO_SUPABASE_ANON_KEY "$NUVIO_BACKEND_KEY"
+          case "$BACKEND" in
+            *api.nuvio.tv*) add AVATAR_PUBLIC_BASE_URL "$AVATAR_PUBLIC_BASE_URL" ;;
+            *)
+              add TV_LOGIN_WEB_BASE_URL "$BACKEND/tv-login"
+              add DEVICE_LOGIN_WEB_BASE_URL "$BACKEND/link"
+              add AVATAR_PUBLIC_BASE_URL "${AVATAR_PUBLIC_BASE_URL:-$BACKEND/storage/v1/object/public/avatars}"
+              ;;
+          esac
+          add TMDB_API_KEY "$TMDB_API_KEY"
+          add TRAKT_CLIENT_ID "$TRAKT_CLIENT_ID"
+          add TRAKT_CLIENT_SECRET "$TRAKT_CLIENT_SECRET"
+          add SIMKL_CLIENT_ID "$SIMKL_CLIENT_ID"
+          add MDBLIST_CLIENT_ID "$MDBLIST_CLIENT_ID"
+          cp local.properties local.dev.properties
+          echo "Keys set:"; cut -d= -f1 local.properties
+
+      # İmza: DUB_* secret'ları varsa onlar, yoksa depodaki dub-addon/keystore/dub-release.jks.
+      # Her derlemede AYNI anahtar kullanılmalı; yoksa mevcut kurulumlar güncellenemez.
+      - name: İmza
+        if: steps.check.outputs.skip == 'false'
+        working-directory: nuvio
+        env:
           DUB_KEYSTORE_BASE64: ${{ secrets.DUB_KEYSTORE_BASE64 }}
           DUB_KEY_ALIAS: ${{ secrets.DUB_KEY_ALIAS }}
           DUB_KEY_PASSWORD: ${{ secrets.DUB_KEY_PASSWORD }}
           DUB_STORE_PASSWORD: ${{ secrets.DUB_STORE_PASSWORD }}
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
-          AVATAR_PUBLIC_BASE_URL: ${{ secrets.AVATAR_PUBLIC_BASE_URL }}
-          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
-          SIMKL_CLIENT_ID: ${{ secrets.SIMKL_CLIENT_ID }}
-          MDBLIST_CLIENT_ID: ${{ secrets.MDBLIST_CLIENT_ID }}
-          TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
-          TRAKT_CLIENT_SECRET: ${{ secrets.TRAKT_CLIENT_SECRET }}
         run: |
-          for v in DUB_KEYSTORE_BASE64 DUB_KEY_ALIAS DUB_KEY_PASSWORD DUB_STORE_PASSWORD; do
-            [ -n "${!v}" ] || { echo "::error::Eksik secret: $v (bkz. dub-addon/README.md)"; exit 1; }
-          done
           ks="${RUNNER_TEMP}/dub-release.jks"
-          printf '%s' "$DUB_KEYSTORE_BASE64" | base64 --decode > "$ks"
-
-          if [ -n "$LOCAL_PROPERTIES_BASE64" ]; then
-            printf '%s' "$LOCAL_PROPERTIES_BASE64" | base64 --decode > local.properties
+          if [ -n "$DUB_KEYSTORE_BASE64" ]; then
+            printf '%s' "$DUB_KEYSTORE_BASE64" | base64 --decode > "$ks"
+            alias="${DUB_KEY_ALIAS}"; kpass="${DUB_KEY_PASSWORD}"; spass="${DUB_STORE_PASSWORD}"
           else
-            : > local.properties
+            cp ../fork/dub-addon/keystore/dub-release.jks "$ks"
+            alias="nuviodub"; kpass="nuviodub"; spass="nuviodub"
           fi
-          if [ -n "$LOCAL_DEV_PROPERTIES_BASE64" ]; then
-            printf '%s' "$LOCAL_DEV_PROPERTIES_BASE64" | base64 --decode > local.dev.properties
-          fi
-          sed -i -E '/^[[:space:]]*(sdk\.dir|NUVIO_RELEASE_[A-Z_]+)[[:space:]]*=/d' local.properties
+          sed -i -E '/^[[:space:]]*NUVIO_RELEASE_[A-Z_]+[[:space:]]*=/d' local.properties
           {
-            printf '\n'
             echo "NUVIO_RELEASE_STORE_FILE=${ks}"
-            echo "NUVIO_RELEASE_KEY_ALIAS=${DUB_KEY_ALIAS}"
-            echo "NUVIO_RELEASE_KEY_PASSWORD=${DUB_KEY_PASSWORD}"
-            echo "NUVIO_RELEASE_STORE_PASSWORD=${DUB_STORE_PASSWORD}"
+            echo "NUVIO_RELEASE_KEY_ALIAS=${alias}"
+            echo "NUVIO_RELEASE_KEY_PASSWORD=${kpass}"
+            echo "NUVIO_RELEASE_STORE_PASSWORD=${spass}"
           } >> local.properties
-
-          add() { [ -n "$2" ] && printf '%s=%s\n' "$1" "$2" >> local.properties || true; }
-          add NUVIO_SUPABASE_URL "$SUPABASE_URL"
-          add NUVIO_SUPABASE_ANON_KEY "$SUPABASE_ANON_KEY"
-          add AVATAR_PUBLIC_BASE_URL "$AVATAR_PUBLIC_BASE_URL"
-          add TMDB_API_KEY "$TMDB_API_KEY"
-          add SIMKL_CLIENT_ID "$SIMKL_CLIENT_ID"
-          add MDBLIST_CLIENT_ID "$MDBLIST_CLIENT_ID"
-          add TRAKT_CLIENT_ID "$TRAKT_CLIENT_ID"
-          add TRAKT_CLIENT_SECRET "$TRAKT_CLIENT_SECRET"
-
-          # Kontrol (değerler gösterilmez)
-          for k in NUVIO_SUPABASE_URL NUVIO_SUPABASE_ANON_KEY AVATAR_PUBLIC_BASE_URL TMDB_API_KEY SIMKL_CLIENT_ID MDBLIST_CLIENT_ID; do
-            if grep -q "^$k=." local.properties; then echo "$k: VAR"; else echo "$k: EKSIK"; fi
-          done
 
       - name: Derle (full release APK)
         if: steps.check.outputs.skip == 'false'
