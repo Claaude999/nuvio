@@ -297,8 +297,16 @@ def hook_initialization():
         s = insert_after_line(s, r'^[ \t]*logSeekReady\("ready"\)[ \t]*$',
                               "dubOnPlayerReady()", 'STATE_READY + logSeekReady("ready")')
     # (c) ses çıkışı: dublaj uzatma
-    a, z, mm = find_one(s, r"val baseAudioSink = builder\.build\(\)", "baseAudioSink")
-    s = s[:a] + "val baseAudioSink = DubStretchAudioSink(builder.build())" + s[z:]
+    # baseAudioSink bir DefaultAudioSink olarak kalmalı (AudioSyncTaps.wrapAudioSink(DefaultAudioSink?)
+    # bunu bekliyor). Sarmalama, PlaybackSpeedAwareAudioSink'e giden değere yapılır.
+    tap = r"(\bsink\s*=\s*)(AudioSyncTaps\.wrapAudioSink\(baseAudioSink\))"
+    if len(re.findall(tap, s)) == 1:
+        a, z, mm = find_one(s, tap, "sink = AudioSyncTaps.wrapAudioSink(baseAudioSink)")
+        s = s[:a] + mm.group(1) + "DubStretchAudioSink(" + mm.group(2) + ")" + s[z:]
+    else:
+        # AudioSyncTaps olmayan sürümler: ses çıkışı doğrudan builder.build() sonucu.
+        a, z, mm = find_one(s, r"val baseAudioSink = builder\.build\(\)", "baseAudioSink")
+        s = s[:a] + "val baseAudioSink = DubStretchAudioSink(builder.build())" + s[z:]
     write(rel, s)
 
 
