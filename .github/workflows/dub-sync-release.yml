@@ -73,8 +73,22 @@ jobs:
               | sort_by(-.code) | .[0].tag')"
           fi
           [ -n "$ref" ] && [ "$ref" != "null" ] || { echo "::error::Fork için ref/release bulunamadı"; exit 1; }
-          echo "Derlenecek ref: $ref"
-          echo "tag=$ref" >> "$GITHUB_OUTPUT"
+
+          # Sürüm adı: fork'un release notundaki "official NuvioTV X" (ör. 1.2.0-beta.2) -> X.dub.N
+          # Not bulunamazsa fork etiketi (1.2.0-arc.3), o da sürüm gibi değilse (ref=main) build.gradle.kts.
+          body="$(gh api "repos/${UPSTREAM_REPO}/releases/tags/${ref}" --jq '.body // ""' 2>/dev/null || true)"
+          code="$(printf '%s' "$body" | sed -n 's/.*nuvio-fork-version-code: \([0-9][0-9]*\).*/\1/p' | head -1)"
+          name="$(printf '%s' "$body" | grep -oiE 'official NuvioTV v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?' | head -1 \
+                  | sed -E 's/^official NuvioTV v?//I; s/[.]+$//' || true)"
+          if [ -z "$name" ] && [[ "${ref#v}" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            name="${ref#v}"
+          fi
+          echo "Derlenecek ref: $ref | sürüm adı: ${name:-gradle'dan} | fork kodu: ${code:-gradle'dan}"
+          {
+            echo "tag=$ref"
+            echo "name=$name"
+            echo "code=$code"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Fork kaynağı (o ref, tam geçmiş)
         uses: actions/checkout@v4
@@ -106,9 +120,13 @@ jobs:
       - name: Sürüm sayacını hesapla
         if: steps.check.outputs.skip == 'false'
         id: rev
+        env:
+          UP_NAME: ${{ steps.upstream.outputs.name }}
         run: |
-          # apply.sh ile aynı okuma: düz sabit ya da `?: "1.1.0"` yedekli biçim
-          ver="$(grep -E '^[[:space:]]*versionName = ' nuvio/app/build.gradle.kts | head -1 | grep -oE '"[^"]+"' | tail -1 | tr -d '"')"
+          # Önce fork etiketi (apply.sh ile aynı değer); yoksa build.gradle.kts'ten
+          # (düz sabit ya da `?: "1.1.0"` yedekli biçim)
+          ver="$UP_NAME"
+          [ -n "$ver" ] || ver="$(grep -E '^[[:space:]]*versionName = ' nuvio/app/build.gradle.kts | head -1 | grep -oE '"[^"]+"' | tail -1 | tr -d '"')"
           ver="${ver#v}"
           [ -n "$ver" ] || { echo "::error::versionName okunamadı"; exit 1; }
           existing="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" --jq '.[].tag_name' 2>/dev/null \
@@ -123,6 +141,8 @@ jobs:
           DUB_RELEASE_OWNER: ${{ github.repository_owner }}
           DUB_RELEASE_REPO: ${{ github.event.repository.name }}
           DUB_REV: ${{ steps.rev.outputs.rev }}
+          UPSTREAM_VERSION_NAME: ${{ steps.upstream.outputs.name }}
+          UPSTREAM_VERSION_CODE: ${{ steps.upstream.outputs.code }}
         run: |
           set -o pipefail
           bash fork/dub-addon/apply.sh nuvio | tee apply.log
@@ -238,7 +258,7 @@ jobs:
           cat > notes.md <<NOTES
           Türkçe dublaj + senkron eklentili Nuvio TV (NuvioTV-Fork tabanlı).
 
-          - Fork sürümü: \`${{ steps.rev.outputs.upstream_version }}\`
+          - Nuvio taban sürümü: \`${{ steps.rev.outputs.upstream_version }}\`
           - Fork ref: \`${{ steps.upstream.outputs.tag }}\` (commit \`${{ steps.check.outputs.up_sha }}\`)
           - Eklenti sürümü: \`${{ steps.rev.outputs.rev }}\`
 
