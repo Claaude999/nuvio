@@ -65,29 +65,29 @@ jobs:
         run: |
           ref="${REF_INPUT}"
           if [ -z "$ref" ]; then
-            # En yüksek nuvio-fork-version-code'a sahip yayın; işaret yoksa en yeni yayın.
+            # Fork'un EN SON YAYINLANAN (draft olmayan) release'i
             ref="$(gh api "repos/${UPSTREAM_REPO}/releases?per_page=30" --jq '
-              [.[] | select(.draft == false)
-                   | {tag: .tag_name,
-                      code: ([(.body // "") | scan("nuvio-fork-version-code: ([0-9]+)") | .[0] | tonumber] | .[0] // 0)}]
-              | sort_by(-.code) | .[0].tag')"
+              [.[] | select(.draft == false)] | sort_by(.published_at) | last | .tag_name')"
           fi
           [ -n "$ref" ] && [ "$ref" != "null" ] || { echo "::error::Fork için ref/release bulunamadı"; exit 1; }
 
-          # Sürüm adı: fork'un release notundaki "official NuvioTV X" (ör. 1.2.0-beta.2) -> X.dub.N
-          # Not bulunamazsa fork etiketi (1.2.0-arc.3), o da sürüm gibi değilse (ref=main) build.gradle.kts.
           body="$(gh api "repos/${UPSTREAM_REPO}/releases/tags/${ref}" --jq '.body // ""' 2>/dev/null || true)"
           code="$(printf '%s' "$body" | sed -n 's/.*nuvio-fork-version-code: \([0-9][0-9]*\).*/\1/p' | head -1)"
-          name="$(printf '%s' "$body" | grep -oiE 'official NuvioTV v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?' | head -1 \
+          official="$(printf '%s' "$body" | grep -oiE 'official NuvioTV v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?' | head -1 \
                   | sed -E 's/^official NuvioTV v?//I; s/[.]+$//' || true)"
-          if [ -z "$name" ] && [[ "${ref#v}" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+
+          # Sürüm adı = fork etiketi (1.2.0-arc.4 -> 1.2.0-arc.4.dub.N)
+          # Etiket sürüm gibi değilse (ör. ref=main) build.gradle.kts'ten okunur.
+          name=""
+          if [[ "${ref#v}" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
             name="${ref#v}"
           fi
-          echo "Derlenecek ref: $ref | sürüm adı: ${name:-gradle'dan} | fork kodu: ${code:-gradle'dan}"
+          echo "Derlenecek ref: $ref | sürüm adı: ${name:-gradle'dan} | resmi taban: ${official:-?} | fork kodu: ${code:-gradle'dan}"
           {
             echo "tag=$ref"
             echo "name=$name"
             echo "code=$code"
+            echo "official=$official"
           } >> "$GITHUB_OUTPUT"
 
       - name: Fork kaynağı (o ref, tam geçmiş)
@@ -258,7 +258,8 @@ jobs:
           cat > notes.md <<NOTES
           Türkçe dublaj + senkron eklentili Nuvio TV (NuvioTV-Fork tabanlı).
 
-          - Nuvio taban sürümü: \`${{ steps.rev.outputs.upstream_version }}\`
+          - Resmi Nuvio taban sürümü: \`${{ steps.upstream.outputs.official }}\`
+          - Fork sürümü: \`${{ steps.rev.outputs.upstream_version }}\`
           - Fork ref: \`${{ steps.upstream.outputs.tag }}\` (commit \`${{ steps.check.outputs.up_sha }}\`)
           - Eklenti sürümü: \`${{ steps.rev.outputs.rev }}\`
 
